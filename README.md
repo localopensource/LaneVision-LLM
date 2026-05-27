@@ -4,7 +4,7 @@ This project demonstrates a computer vision pipeline for detecting lane lines in
 
 The goal of this project is to explore how traditional image processing and modern language models can work together in a driving assistance context.
 
-Repository: [https://github.com/localopensource/detect_discuss.git](https://github.com/localopensource/detect_discuss.git)
+Repository: [https://github.com/localopensource/LaneVision-LLM.git](https://github.com/localopensource/LaneVision-LLM.git)
 
 ## Demo
 
@@ -41,8 +41,8 @@ To build and run this project, you will need:
 
 Start by cloning the repository:
 
-git clone [https://github.com/localopensource/detect_discuss.git](https://github.com/localopensource/detect_discuss.git)
-cd detect_discuss
+git clone [https://github.com/localopensource/LaneVision-LLM.git](https://github.com/localopensource/LaneVision-LLM.git)
+cd LaneVisionLLM
 
 Make sure all dependencies are installed correctly. In particular, OpenCV and libcurl must be available in your system environment. Also ensure that Ollama is installed and running.
 
