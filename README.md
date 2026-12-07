@@ -1,140 +1,157 @@
 # Lane Detection with AI Scene Description
 
-This project demonstrates a computer vision pipeline for detecting lane lines in driving videos and combines it with a locally running AI model to generate simple, human-readable descriptions of the road scene.
+A C++17 computer vision and local LLM integration prototype that detects left and right lane markings in driving video using OpenCV and asynchronously queries a locally hosted Ollama model (`llama3.2:latest`) over `libcurl` to generate concise, human-readable road-scene notes.
 
-The goal of this project is to explore how traditional image processing and modern language models can work together in a driving assistance context.
+This project explores how classical image processing and local language models can cooperate in a real-time driving-assistance prototype while keeping frame processing decoupled from blocking network inference.
 
-Repository: [https://github.com/localopensource/LaneVision-LLM.git](https://github.com/localopensource/LaneVision-LLM.git)
+**Repository:** [https://github.com/localopensource/LaneVision-LLM.git](https://github.com/localopensource/LaneVision-LLM.git)
 
-## Demo
-
-A short demonstration of the project can be found here:
-
-[https://youtu.be/SYUnABLPq8o](https://youtu.be/SYUnABLPq8o)
+---
 
 ## Overview
 
-The system processes a driving video frame by frame and detects lane markings using classical computer vision techniques. After detecting the lanes, it summarizes the road condition and sends this information to a local AI model (Ollama), which generates a natural language explanation of what is happening on the road.
+The application processes driving video frame by frame through a deterministic OpenCV pipeline to extract candidate road-lane segments. Based on the detected left and right lane counts, it constructs a lightweight text summary of road visibility and dispatches a prompt to a background worker thread communicating with Ollama's local HTTP API (`http://localhost:11434/api/generate`).
 
-This creates a simple pipeline that connects visual perception with language understanding.
+By isolating HTTP requests on a dedicated worker thread synchronized with `std::mutex` and `std::atomic` flags, the OpenCV video loop continues rendering frames and updating live heads-up display (HUD) telemetry without stalling during model inference.
+
+---
 
 ## Key Features
 
-* Real-time lane detection using OpenCV
-* Edge detection and Hough Transform for line extraction
-* Region of interest filtering to focus on the road
-* Overlay of detected lane lines on video frames
-* AI-generated scene descriptions using a local Ollama model
-* Periodic analysis of video frames (every few seconds)
+* **Classical Computer Vision Pipeline:** Performs grayscale conversion, Gaussian noise reduction, Canny edge detection, trapezoidal region-of-interest (ROI) masking, and Probabilistic Hough Line Transform (`HoughLinesP`) to isolate road lane markings.
+* **Slope-Based Lane Classification:** Filters out near-horizontal lines (`|slope| < 0.35`) and separates remaining segments into left (`slope < 0`) and right (`slope > 0`) lane markings.
+* **Non-Blocking Asynchronous AI Worker:** Uses a background `std::thread`, `std::mutex`, and `std::atomic<bool>` state flags (`running`, `ai_busy`) to send periodic scene prompts every 30 frames without blocking frame decoding or display.
+* **Self-Contained HTTP & JSON Handling:** Communicates with Ollama via `libcurl` using JSON string escaping (`escapeJson`) and lightweight response extraction for generated text and Ollama timing metadata (`total_duration`, `eval_duration`).
+* **Live HUD & End-of-Run Telemetry:** Overlays live/average FPS, frame processing latency (`ms`), left/right lane segment counts, AI roundtrip latency, and the latest scene description directly onto the video stream, followed by an end-of-run summary in the terminal.
+
+---
+
+## Architecture & Pipeline Walkthrough
+
+Each frame passes through two decoupled execution paths:
+
+### 1. Main Video & Vision Thread
+
+1. **Frame Capture:** Reads sequential frames from `cv::VideoCapture`.
+2. **Preprocessing:** Converts BGR frames to grayscale (`cv::COLOR_BGR2GRAY`) and applies a `9x9` Gaussian blur (`sigma = 1.0`) to suppress road-texture noise.
+3. **Edge & ROI Isolation:** Runs Canny edge detection (`thresholds: 80, 160`) and applies a convex polygonal mask covering the lower-center road trapezoid (`12%–88%` width at bottom, `42%–58%` width at `58%` height).
+4. **Line Extraction & Filtering:** Runs `cv::HoughLinesP` (`rho = 1`, `theta = pi/180`, `threshold = 40`, `minLineLength = 40`, `maxLineGap = 15`) and classifies left and right lane segments in `analyzeLaneLines()`.
+5. **Scene Summarization & HUD Rendering:** Draws detected segments onto the frame, renders real-time performance metrics, and every 30 frames queues a new prompt if the AI worker is idle.
+
+### 2. Background AI Worker Thread
+
+1. **Prompt Polling:** Checks `pending_prompt` under `prompt_mtx` while `running` is true.
+2. **HTTP Request (`askOllama`):** Sends a non-streaming JSON `POST` payload (`model: "llama3.2:latest"`, `stream: false`) to `http://localhost:11434/api/generate` with a 15-second `libcurl` timeout.
+3. **Metrics & Status Update:** Extracts the `"response"` text along with `total_duration` and `eval_duration` (converted from nanoseconds to milliseconds), updates thread-safe `PipelineMetrics`, and logs the output to stdout.
+
+---
 
 ## Requirements
 
-To build and run this project, you will need:
+* **Compiler:** C++17 or newer (`g++` or `clang++`)
+* **Build System:** CMake 3.10 or higher
+* **Libraries:**
+* OpenCV (`core`, `imgproc`, `highgui`, `videoio`)
+* `libcurl` development files (`libcurl4-openssl-dev` on Ubuntu/WSL)
+* POSIX Threads (`pthread`)
 
-* C++17 or later
-* CMake 3.10 or higher
-* OpenCV library
-* libcurl
-* Ollama installed and running locally
 
-## Setup Instructions
+* **Local LLM Runtime:** Ollama installed and running locally (`http://localhost:11434`) with `llama3.2:latest` downloaded
 
-Start by cloning the repository:
+---
 
-git clone [https://github.com/localopensource/LaneVision-LLM.git](https://github.com/localopensource/LaneVision-LLM.git)
-cd LaneVisionLLM
+## Installation & Build (Linux / WSL Ubuntu)
 
-Make sure all dependencies are installed correctly. In particular, OpenCV and libcurl must be available in your system environment. Also ensure that Ollama is installed and running.
+1. **Install system dependencies:**
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake libopencv-dev libcurl4-openssl-dev
 
-## Build
+```
 
-Create a build directory and compile the project:
 
-mkdir build
-cd build
-cmake ..
-make
+2. **Clone the repository:**
+```bash
+git clone https://github.com/localopensource/LaneVision-LLM.git
+cd LaneVision-LLM
 
-## Run
+```
 
-Before running the application, start the local AI model:
 
-ollama run llama3.2
+3. **Pull the local Ollama model:**
+```bash
+ollama pull llama3.2
 
-Then execute the program:
+```
 
-./lanedetection
 
-A window will open showing lane detection results in real time.
+4. **Configure and build with CMake:**
+```bash
+cmake -B build
+cmake --build build
 
-At regular intervals, the system will also print AI-generated descriptions of the current road scene in the terminal.
+```
 
-## Input Video
 
-The input video is currently defined in the source code as:
 
-cv::VideoCapture cap("C:\Users\WINDOWS\projects\Lane_Detection\road.mp4");
+---
 
-You can modify this path to use:
+## Usage
 
-* A different recorded driving video
-* Your own dataset
-* A webcam feed (if supported by OpenCV)
+1. **Ensure Ollama is serving locally** (start it with `ollama serve` if it is not already running as a background service).
+2. **Run the executable:**
+```bash
+./build/lanedetection
 
-## How It Works
+```
 
-The pipeline follows these steps:
 
-1. The video is loaded frame by frame
-2. Each frame is converted to grayscale
-3. Gaussian blur is applied to reduce noise
-4. Canny edge detection identifies edges
-5. A region of interest isolates the road area
-6. Hough Line Transform detects lane markings
-7. Detected lines are drawn over the original frame
-8. A simple rule-based summary is generated
-9. The summary is sent to a local AI model via HTTP
-10. The AI returns a natural language explanation
+3. **Controls & Output:**
+* The `Lane Detection` OpenCV window displays highlighted red lane segments and live performance overlays.
+* Press `q` or `Esc` at any time to stop playback cleanly and join the worker thread.
+* When playback ends or exits, the terminal prints the full `=== Pipeline Summary ===` including processed frames, average FPS, average/max frame processing latency, and AI latency statistics.
+
+
+
+---
 
 ## Project Structure
 
-* detect.cpp – main implementation for lane detection and AI integration
-* CMakeLists.txt – build configuration
+```text
+LaneVision-LLM/
+├── CMakeLists.txt    # CMake configuration, dependencies, and ROAD_VIDEO_PATH definition
+├── detect.cpp        # Lane detection pipeline, HUD rendering, metrics, and Ollama worker
+└── road.mp4          # Input driving video clip
 
-## Build Configuration
+```
 
+---
+
+## Build & Video Configuration
+
+To avoid working-directory path issues when running from `build/`, pass the video path at compile time in `CMakeLists.txt`:
+
+```cmake
 cmake_minimum_required(VERSION 3.10)
 project(lanedetection_ai)
 
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(OpenCV REQUIRED)
 find_package(CURL REQUIRED)
 
 add_executable(lanedetection detect.cpp)
 
-target_link_libraries(lanedetection
-${OpenCV_LIBS}
-CURL::libcurl
+target_compile_definitions(lanedetection PRIVATE
+    ROAD_VIDEO_PATH="${CMAKE_CURRENT_SOURCE_DIR}/road.mp4"
 )
 
-## Notes
+target_link_libraries(lanedetection
+    ${OpenCV_LIBS}
+    CURL::libcurl
+)
 
-* Ensure Ollama is running before executing the program
-* The model used is llama3.2:latest, but it can be changed easily in the code
-* Results depend on lighting conditions and video quality
+```
 
-## Future Improvements
-
-This project can be extended in several ways:
-
-* More stable lane tracking across frames
-* Curved lane detection for complex roads
-* Real-time webcam or dashcam integration
-* Improved AI prompts for better contextual understanding
-* Structured output (JSON-based AI responses)
-* Performance optimization for real-time systems
-
-## License
-
-This project is released under the MIT License and is free to use and modify.
+You can point `ROAD_VIDEO_PATH` (or `video_path` in `detect.cpp`) to any local `.mp4`/`.avi` dashcam clip or supported video capture device index.
